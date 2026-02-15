@@ -1,0 +1,87 @@
+name: Deploy to AWS
+
+on:
+  push:
+    branches:
+      - main
+      - production
+  workflow_dispatch:
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPO_BACKEND: contentforge-backend
+  ECR_REPO_FRONTEND: contentforge-frontend
+  CLUSTER_NAME: contentforge-cluster
+  SERVICE_BACKEND: contentforge-backend-service
+  SERVICE_FRONTEND: contentforge-frontend-service
+
+jobs:
+  deploy:
+    name: Build and Deploy
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          cd backend
+          docker build -f Dockerfile.prod -t $ECR_REGISTRY/$ECR_REPO_BACKEND:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPO_BACKEND:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPO_BACKEND:latest
+          docker push $ECR_REGISTRY/$ECR_REPO_BACKEND:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPO_BACKEND:latest
+
+      - name: Build and push frontend image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          cd frontend
+          docker build -f Dockerfile.prod -t $ECR_REGISTRY/$ECR_REPO_FRONTEND:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPO_FRONTEND:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPO_FRONTEND:latest
+          docker push $ECR_REGISTRY/$ECR_REPO_FRONTEND:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPO_FRONTEND:latest
+
+      - name: Update ECS backend service
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          # Update task definition with new image
+          TASK_DEF=$(aws ecs describe-task-definition --task-definition contentforge-backend --query 'taskDefinition')
+          NEW_TASK_DEF=$(echo $TASK_DEF | jq --arg IMAGE "$ECR_REGISTRY/$ECR_REPO_BACKEND:$IMAGE_TAG" '.containerDefinitions[0].image = $IMAGE | del(.taskDefinitionArn) | del(.revision) | del(.status) | del(.requiresAttributes) | del(.compatibilities) | del(.registeredAt) | del(.registeredBy)')
+          echo "$NEW_TASK_DEF" > /tmp/new-task-def.json
+          aws ecs register-task-definition --cli-input-json file:///tmp/new-task-def.json
+          aws ecs update-service --cluster $CLUSTER_NAME --service $SERVICE_BACKEND --force-new-deployment
+
+      - name: Update ECS frontend service
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          # Update task definition with new image
+          TASK_DEF=$(aws ecs describe-task-definition --task-definition contentforge-frontend --query 'taskDefinition')
+          NEW_TASK_DEF=$(echo $TASK_DEF | jq --arg IMAGE "$ECR_REGISTRY/$ECR_REPO_FRONTEND:$IMAGE_TAG" '.containerDefinitions[0].image = $IMAGE | del(.taskDefinitionArn) | del(.revision) | del(.status) | del(.requiresAttributes) | del(.compatibilities) | del(.registeredAt) | del(.registeredBy)')
+          echo "$NEW_TASK_DEF" > /tmp/new-task-def.json
+          aws ecs register-task-definition --cli-input-json file://aws/ecs-task-definition-frontend.json
+          aws ecs update-service --cluster $CLUSTER_NAME --service $SERVICE_FRONTEND --force-new-deployment
+
+      - name: Wait for deployment to complete
+        run: |
+          aws ecs wait services-stable --cluster $CLUSTER_NAME --services $SERVICE_BACKEND $SERVICE_FRONTEND
+
