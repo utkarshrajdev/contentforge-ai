@@ -2,6 +2,10 @@
 
 A production-grade AI content generation platform built with FastAPI and React. Generate blog posts, social media content, product descriptions, email campaigns, and more using Claude AI.
 
+<img width="1470" height="810" alt="Screenshot 2026-02-16 at 12 38 14 PM" src="https://github.com/user-attachments/assets/6b1cc251-5a64-489a-bc13-3b8932eb53c6" />
+<img width="1470" height="833" alt="Screenshot 2026-02-16 at 12 38 27 PM" src="https://github.com/user-attachments/assets/2abd7d26-343a-4577-b13c-c2dcfa894102" />
+
+
 ## Features
 
 - 🤖 **AI-Powered Generation** - Leverages Claude Sonnet 4.5 for high-quality content
